@@ -5,7 +5,8 @@ client downloaded, uploaded or deleted, files that failed, problems such as
 no connection, and the end of each sync. ``Activity`` keeps the events of the
 last 24 hours for 1 service and gives the summary, the grouped problems and the
 recent files for the card "Activity". The problems leave out connection problems
-before the last sync (feature 0021).
+before the last sync (feature 0021). ``Activity.full_scans()`` gives the full
+scans of the online data, with the duration and the number of items (feature 0022).
 
 The line texts are checked against the strings in ``/usr/bin/onedrive`` 2.5.11.
 Other lines are ignored.
@@ -14,7 +15,7 @@ Other lines are ignored.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Iterable
 
@@ -31,6 +32,11 @@ DELETED_LOCAL = "deleted_local"
 FAILED = "failed"
 PROBLEM = "problem"
 SYNCED = "synced"
+SYNC_ENDED = "sync_ended"
+"""A sync that completed with failed items. Only the full scans use it (feature 0022)."""
+FULL_SCAN_STARTED = "full_scan_started"
+ITEMS = "items"
+"""The number of online items in a sync, in ``Event.count`` (feature 0022)."""
 FILE_KINDS = frozenset({DOWNLOADED, UPLOADED, DELETED_ONLINE, DELETED_LOCAL, FAILED})
 
 REASON_DISK_SPACE = "not enough disk space"
@@ -50,6 +56,9 @@ _HTTP = ((re.compile(r"HTTP 429 Response Code"), HTTP_429),
          (re.compile(r"HTTP 408 Response Code"), HTTP_408),
          (re.compile(r"status code 503"), HTTP_503))
 _SYNC_COMPLETE = "Sync with Microsoft OneDrive is complete"
+_SYNC_COMPLETE_WITH_FAILURES = "Sync with Microsoft OneDrive has completed, however there are items that failed to sync"
+_FULL_SCAN = "Performing a full scan of online data to ensure consistent local state"
+_ITEMS = re.compile(r"^Processing (\d+) applicable JSON items received from Microsoft OneDrive")
 _NETWORK_ERRORS = ("Could not resolve hostname", "Couldn't resolve host", "Couldn't connect to server",
                    "Timeout was reached")
 """Error details that mean that the network was down, for example after sleep."""
@@ -69,6 +78,26 @@ class Event:
     """``Download`` or ``Upload`` for a failed file."""
     is_error: bool = False
     """The problem comes from an ``ERROR:`` line."""
+    pid: str = ""
+    """The process of the client. Only for ``SYNCED``, ``SYNC_ENDED``, ``FULL_SCAN_STARTED`` and ``ITEMS``."""
+    count: int = 0
+    """The number of items for ``ITEMS``."""
+
+
+@dataclass(frozen=True)
+class FullScan:
+    """1 full scan of the online data (feature 0022)."""
+
+    started: float
+    finished: float | None = None
+    """``None`` while the scan runs."""
+    items: int | None = None
+    """The number from ``Processing <N> applicable JSON items``, if the client wrote it."""
+    pid: str = ""
+
+    @property
+    def duration(self) -> float | None:
+        return None if self.finished is None else self.finished - self.started
 
 
 @dataclass(frozen=True)
@@ -147,7 +176,15 @@ def parse(entries: list[Entry]) -> list[Event]:
                 break
         else:
             if text == _SYNC_COMPLETE:
-                events.append(Event(SYNCED, when))
+                events.append(Event(SYNCED, when, pid=entry.pid))
+            elif text.startswith(_SYNC_COMPLETE_WITH_FAILURES):
+                events.append(Event(SYNC_ENDED, when, pid=entry.pid))
+            elif text.startswith(_FULL_SCAN):
+                events.append(Event(FULL_SCAN_STARTED, when, pid=entry.pid))
+            else:
+                match = _ITEMS.match(text)
+                if match:
+                    events.append(Event(ITEMS, when, pid=entry.pid, count=int(match.group(1))))
     return events
 
 
@@ -217,6 +254,36 @@ class Activity:
             tone = "danger" if newest.kind == FAILED or newest.is_error else "warning"
             problems.append(Problem(title, len(events), newest.when, example, tone))
         return sorted(problems, key=lambda p: p.newest, reverse=True)
+
+    def _scans(self) -> tuple[list[FullScan], FullScan | None]:
+        """The finished full scans, the oldest first, and the scan that has not ended.
+
+        A scan ends with the next end of a sync from the same PID. A scan without an end is open only
+        while no event of a different PID comes after it. Otherwise the process stopped during the scan.
+        """
+        finished: list[FullScan] = []
+        open_scan: FullScan | None = None
+        for event in sorted((e for e in self._events if e.pid), key=lambda e: e.when):
+            if open_scan is not None and event.pid != open_scan.pid:
+                open_scan = None
+            if event.kind == FULL_SCAN_STARTED:
+                open_scan = FullScan(event.when, pid=event.pid)
+            elif open_scan is None:
+                continue
+            elif event.kind == ITEMS:
+                open_scan = replace(open_scan, items=event.count)
+            elif event.kind in (SYNCED, SYNC_ENDED):
+                finished.append(replace(open_scan, finished=event.when))
+                open_scan = None
+        return finished, open_scan
+
+    def full_scans(self) -> list[FullScan]:
+        """The full scans that ended in the window, the oldest first (feature 0022)."""
+        return self._scans()[0]
+
+    def running_full_scan(self) -> FullScan | None:
+        """The full scan that started and has not ended yet (feature 0022)."""
+        return self._scans()[1]
 
     def recent(self, limit: int) -> list[Event]:
         """The newest file events, the newest first."""

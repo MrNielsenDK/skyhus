@@ -271,6 +271,10 @@ ApplicationWindow {
         controller: window.controller
     }
 
+    FullScanSheet {
+        controller: window.controller
+    }
+
     ClosingSheet {
         controller: window.controller
     }

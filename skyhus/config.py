@@ -76,25 +76,33 @@ def read_skip_dotfiles(confdir: Path) -> bool:
 
 def write_sync_root_files(confdir: Path, value: bool) -> None:
     """Set ``sync_root_files``. If the line exists, the application changes it in place."""
+    write_config_value(confdir, "sync_root_files", "true" if value else "false", default="false")
+
+
+def write_config_value(confdir: Path, key: str, value: str, *, default: str | None = None) -> None:
+    """Set ``key = "value"``. All lines with ``key`` change in place. Comments and other lines stay the same.
+
+    If there is no line and ``value`` is ``default``, the file does not change.
+    """
     path = Path(confdir) / "config"
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         text = ""
-    new_line = f'sync_root_files = "{"true" if value else "false"}"'
+    new_line = f'{key} = "{value}"'
     lines = text.splitlines(keepends=True)
     found = False
     for i, line in enumerate(lines):
         if line.lstrip().startswith("#"):
             continue
         match = _CONFIG_LINE.match(line.rstrip("\r\n"))
-        if match and match.group(1) == "sync_root_files":
+        if match and match.group(1) == key:
             ending = line[len(line.rstrip("\r\n")):]
             lines[i] = new_line + (ending or "\n")
             found = True
     if not found:
-        if not value:
-            # The default value is false. The file must not change.
+        if value == default:
+            # The client uses the default value. The file must not change.
             return
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"

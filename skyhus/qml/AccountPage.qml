@@ -136,6 +136,42 @@ Item {
                 onCancelResyncClicked: page.controller.requestCancelResync(page.confdir)
             }
 
+            // How often the client checks all items on OneDrive (feature 0022).
+            UI.Card {
+                objectName: "fullScanCard"
+                title: "Full check"
+                visible: page.controller.fullScan.visible === true
+
+                UI.Row {
+                    first: true
+                    text: "Full check"
+                    detail: page.controller.fullScan.detail || ""
+
+                    Text {
+                        objectName: "fullScanLabel"
+                        text: page.controller.fullScan.label || ""
+                        font: Theme.body
+                        color: Theme.textSecondary
+                    }
+                    UI.SecondaryButton {
+                        objectName: "fullScanChangeButton"
+                        text: "Change …"
+                        enabled: page.controller.fullScan.editable === true
+                        onClicked: page.controller.openFullScan(page.confdir)
+                    }
+                }
+                UI.Row {
+                    objectName: "fullScanHint"
+                    visible: (page.controller.fullScan.hint || "") !== ""
+                    text: "Check less often"
+                    detail: page.controller.fullScan.hint || ""
+
+                    UI.StatusDot {
+                        tone: "warning"
+                    }
+                }
+            }
+
             UI.ActivityCard {
                 controller: page.controller
             }

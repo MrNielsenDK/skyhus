@@ -27,6 +27,7 @@ from PySide6.QtCore import (
 from . import account_removal as removal_mod
 from . import activity as activity_mod
 from . import apply as apply_mod
+from . import fullscan as fullscan_mod
 from . import service_control, settings, sideeffects
 from .accounts import Account, home_dir
 from .config import read_skip_dir_strict, read_skip_dirs, read_sync_root_files
@@ -46,6 +47,8 @@ from .service_state import (
     NEEDS_RESYNC,
     RESYNC_CANCELLED,
     RESYNCING,
+    RUNNING,
+    STARTING,
     STOPPED,
     STOPPING,
     UNKNOWN,
@@ -541,6 +544,7 @@ class AppController(QObject):
     cancelResyncChanged = Signal()
     removeChanged = Signal()
     activityChanged = Signal()
+    fullScanChanged = Signal()
     # The tray icon (feature 0020).
     statusesChanged = Signal()
     trayChanged = Signal()
@@ -655,6 +659,13 @@ class AppController(QObject):
         self._tray_active = False
         self._window_visible = False
         self._quitting = False
+        # The card and the sheet "Full check" (feature 0022). The card uses the journal of the card "Activity".
+        self._full_scan_confdir = ""
+        self._full_scan_choice = ""
+        self.activityChanged.connect(self.fullScanChanged)
+        self.statusesChanged.connect(self.fullScanChanged)
+        self.resyncChanged.connect(self.fullScanChanged)
+        self.cancelResyncChanged.connect(self.fullScanChanged)
         self.refresh()
 
     # Properties for QML
@@ -962,6 +973,59 @@ class AppController(QObject):
         return self._activity_job is not None and self._activity_job_confdir == self._activity_confdir
 
     activityLoading = Property(bool, _get_activity_loading, notify=activityChanged)
+
+    # The card and the sheet "Full check" (feature 0022)
+
+    def _full_scan_editable(self, account: Account | None) -> bool:
+        """The service is not busy and does not resync. A change can restart it."""
+        if account is None or not account.service:
+            return False
+        confdir = str(account.confdir)
+        return (not self._model.is_busy(confdir) and self._model.status(confdir).state.key != RESYNCING
+                and self._resync_confdir != confdir and self._cancel_resync_confdir != confdir)
+
+    def _get_full_scan(self) -> dict:
+        account = self._find_account(self._activity_confdir) if self._activity_confdir else None
+        if account is None or not account.service:
+            return {"visible": False}
+        setting = fullscan_mod.read_setting(account.confdir)
+        log_ = self._current_activity()
+        if log_ is None:
+            detail, hint = "Reading the journal …", ""
+        else:
+            finished = log_.full_scans()
+            running = log_.running_full_scan()
+            if self._model.status(str(account.confdir)).state.key != RUNNING:
+                running = None
+            detail = fullscan_mod.status_text(setting, finished, running, datetime.now())
+            hint = fullscan_mod.hint_text(setting, finished) if running is None else ""
+        return {"visible": True, "label": setting.label, "detail": detail, "hint": hint,
+                "editable": self._full_scan_editable(account)}
+
+    fullScan = Property("QVariantMap", _get_full_scan, notify=fullScanChanged)
+    """The card "Full check" for the account on the page."""
+
+    def _get_full_scan_sheet(self) -> dict:
+        account = self._find_account(self._full_scan_confdir) if self._full_scan_confdir else None
+        if account is None:
+            return {"open": False, "name": "", "choice": "", "current": "", "choices": [],
+                    "canSave": False, "restarts": False}
+        setting = fullscan_mod.read_setting(account.confdir)
+        choice = self._full_scan_choice
+        current = "" if setting.choice else f"Now: {setting.label.lower()} ({fullscan_mod.KEY} = {setting.frequency})"
+        state = self._model.status(str(account.confdir)).state.key
+        return {
+            "open": True,
+            "name": account.name,
+            "choice": choice,
+            "current": current,
+            "choices": [{"key": c.key, "label": c.label, "detail": c.detail} for c in fullscan_mod.CHOICES],
+            "canSave": bool(choice) and self._full_scan_editable(account),
+            "restarts": state in (RUNNING, STARTING),
+        }
+
+    fullScanSheet = Property("QVariantMap", _get_full_scan_sheet, notify=fullScanChanged)
+    """The sheet "Full check". ``choice`` is the choice that the user clicked, or the current one."""
 
     # The tray icon (feature 0020)
 
@@ -1423,6 +1487,51 @@ class AppController(QObject):
             self._all_files_open = False
             self.activityChanged.emit()
 
+    @Slot(str)
+    def openFullScan(self, confdir: str) -> None:
+        """The button "Change …" in the card "Full check" (feature 0022)."""
+        account = self._find_account(confdir)
+        if self._full_scan_confdir or not self._full_scan_editable(account):
+            return
+        self._full_scan_confdir = confdir
+        self._full_scan_choice = fullscan_mod.read_setting(account.confdir).choice
+        self.fullScanChanged.emit()
+
+    @Slot(str)
+    def chooseFullScan(self, key: str) -> None:
+        if self._full_scan_confdir and key in {c.key for c in fullscan_mod.CHOICES}:
+            self._full_scan_choice = key
+            self.fullScanChanged.emit()
+
+    @Slot()
+    def closeFullScan(self) -> None:
+        if self._full_scan_confdir:
+            self._full_scan_confdir = ""
+            self._full_scan_choice = ""
+            self.fullScanChanged.emit()
+
+    @Slot()
+    def saveFullScan(self) -> None:
+        """Write ``monitor_fullscan_frequency``. Restart the service when it runs: the client reads the config at start."""
+        confdir, choice = self._full_scan_confdir, self._full_scan_choice
+        account = self._find_account(confdir) if confdir else None
+        if account is None or not choice or not self._full_scan_editable(account):
+            return
+        self.closeFullScan()
+        setting = fullscan_mod.read_setting(account.confdir)
+        frequency = fullscan_mod.frequency_for(choice, setting.interval)
+        if frequency == setting.frequency:
+            return
+        try:
+            fullscan_mod.write_frequency(account.confdir, frequency)
+        except OSError as error:
+            self._model.set_service_message(confdir, f"Cannot change the config: {error}")
+            return
+        log.info("Full check for %s: %s (%s = %d)", account.name, choice, fullscan_mod.KEY, frequency)
+        if self._model.status(confdir).state.key in (RUNNING, STARTING):
+            self._start_action(account, "restart")
+        self.fullScanChanged.emit()
+
     @Slot(result=bool)
     def requestClose(self) -> bool:
         """Return true if the window can close. Otherwise wait for the actions and send ``closeReady``.
@@ -1604,6 +1713,7 @@ class AppController(QObject):
         self._action_jobs[confdir] = job
         self._begin_critical(job, ACTION_TEXTS[action].format(account.service))
         self._status_poll_timer.start()
+        self.fullScanChanged.emit()
 
     def _start_cancel_resync(self, account: Account) -> None:
         """Stop the service in a thread. The action is critical as defined in feature 0008."""
@@ -1643,6 +1753,7 @@ class AppController(QObject):
             del self._action_jobs[confdir]
             self._end_critical(action)
             self._model.set_busy(confdir, False)
+            self.fullScanChanged.emit()
             if action.error is not None:
                 self._model.set_service_message(confdir, self._action_error_text(action.error))
             self.refreshStatus()

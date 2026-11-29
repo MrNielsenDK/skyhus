@@ -127,6 +127,16 @@ The card "Activity" on each account shows the last 24 hours from the journal of 
 While the window is visible, Skyhus reads the new journal lines every 30 seconds. It keeps the activity only in memory.
 Skyhus reads at most 50,000 lines in one call. The card only reads the journal, so it also works in safe mode.
 
+## Full check
+
+In `--monitor` mode, the client checks all items on OneDrive in a full scan, by default 1 time each hour. With a `sync_list`, the client also gets the items in the folders that it does not sync. On a large drive, a full check can take more than 10 minutes and uses much power.
+
+The card "Full check" shows the setting, and from the journal the full check that runs now or the last one, with the duration and the number of items. When the last full check took 2 minutes or more, the card suggests a daily check.
+
+"Change …" opens a sheet with "Every hour", "Every day", "Every week" and "Off". Skyhus writes `monitor_fullscan_frequency` in the `config` of the account and changes only this line. If the service runs, Skyhus restarts it, because the client reads the config only when it starts. Skyhus does not start a stopped service.
+
+The normal syncs continue also when the full check is off: they get the changes on OneDrive with the delta API and send the local changes. The full check is a safety net for rare changes that a normal sync does not see. It does not delete files.
+
 ## Remove an account
 
 Click "Remove account …" at the bottom of the account page. The sheet "Remove account?" shows what Skyhus removes and what it keeps.
