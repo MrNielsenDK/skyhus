@@ -223,3 +223,21 @@ def test_hint_for_a_long_hourly_scan():
 ])
 def test_no_hint(frequency, scans):
     assert fullscan.hint_text(setting(frequency), scans) == ""
+
+
+# "Check now" is a resync. Its first line starts the full check.
+
+RESYNC = "Deleting the saved application sync status ..."
+
+
+def test_a_resync_is_a_full_check():
+    log = scans_of([entry(RESYNC, T0), entry(ITEMS, T0 + 500), entry(DONE, T0 + 510)])
+
+    assert log.full_scans() == [FullScan(T0, T0 + 510, 80195, "100", resync=True)]
+
+
+def test_status_texts_for_a_resync():
+    assert fullscan.status_text(setting(0), [], FullScan(T0, resync=True), NOW).startswith(
+        "Resync running now · started today at 19:21")
+    assert fullscan.status_text(setting(0), [FullScan(T0, T0 + 600, resync=True)], None, NOW) == (
+        "Last check (resync): today at 19:31 · took 10 min")

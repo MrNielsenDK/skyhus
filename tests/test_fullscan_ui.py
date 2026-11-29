@@ -53,6 +53,8 @@ class FakeSystem:
             out = "\n".join(self.lines) + "\n" if self.lines else ""
         elif args[0] == "systemctl" and "show" in args:
             out = service_show(SERVICE, self.active)
+        elif args[0] == "systemctl" and "cat" in args:
+            out = '[Service]\nExecStart=/usr/bin/onedrive --monitor --confdir="%h/.config/onedrive-x"\n'
         return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
 
     def changes(self):
@@ -272,4 +274,80 @@ def test_card_and_sheet_render_without_warnings(load, home):
     assert root.findChild(QObject, "fullScanSheet").property("visible") is True
     boxes = visible_items(root, "fullScanChoiceBox")
     assert [b.property("checked") for b in boxes] == [True, False, False, False]
+    assert warnings == []
+
+
+# "Check now"
+
+
+def resync_lines():
+    return [journal_line("Deleting the saved application sync status ...", "c1", NOW - 180)]
+
+
+def test_check_now_waits_for_the_confirmation_and_restarts_with_resync(app, home, tmp_path):
+    confdir = service_home(home)
+    system = FakeSystem()
+    controller = ready_controller(home, tmp_path, system, confdir)
+
+    controller.requestFullCheck(str(confdir))
+
+    assert controller.resyncAccountName == "x"
+    assert controller.resyncFullCheck is True
+    assert system.changes() == []
+    assert controller.fullScan["editable"] is False
+
+    controller.confirmResync()
+    pump(controller, lambda: not controller._action_jobs)
+
+    assert system.changes()[-1] == ["systemctl", "--user", "restart", SERVICE]
+    cat = [c for c in system.calls if c[:3] == ["systemctl", "--user", "cat"]]
+    assert cat, "the resync reads ExecStart for the drop-in"
+    assert controller.resyncFullCheck is False
+    assert not (home / ".config" / "systemd" / "user" / f"{SERVICE}.d" / "zz-skyhus-resync.conf").exists()
+
+
+def test_cancel_check_now_changes_nothing(app, home, tmp_path):
+    confdir = service_home(home)
+    system = FakeSystem()
+    controller = ready_controller(home, tmp_path, system, confdir)
+
+    controller.requestFullCheck(str(confdir))
+    controller.cancelResync()
+
+    assert controller.resyncAccountName == ""
+    assert controller.resyncFullCheck is False
+    assert system.changes() == []
+
+
+def test_no_check_now_while_busy(app, home, tmp_path):
+    confdir = service_home(home)
+    controller = ready_controller(home, tmp_path, FakeSystem(), confdir)
+    controller._model.set_busy(str(confdir), True)
+
+    controller.requestFullCheck(str(confdir))
+
+    assert controller.resyncAccountName == ""
+
+
+def test_card_shows_a_running_resync(app, home, tmp_path):
+    confdir = service_home(home)
+    controller = ready_controller(home, tmp_path, FakeSystem(resync_lines()), confdir)
+
+    assert controller.fullScan["detail"].startswith("Resync running now · started today at ")
+
+
+def test_check_now_confirmation_renders_without_warnings(load, home):
+    confdir = service_home(home)
+    engine, controller, warnings = load(home, run=FakeSystem())
+    root = engine.rootObjects()[0]
+    controller.openActivity(str(confdir))
+    pump(controller, lambda: controller.activityState == "ready")
+
+    controller.requestFullCheck(str(confdir))
+    QtGui.QGuiApplication.instance().processEvents()
+
+    sheet = root.findChild(QObject, "confirmResync")
+    assert sheet.property("visible") is True
+    assert sheet.property("title") == "Check now"
+    assert root.findChild(QObject, "confirmResyncButton").property("text") == "Check now"
     assert warnings == []

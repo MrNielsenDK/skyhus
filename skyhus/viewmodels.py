@@ -597,6 +597,7 @@ class AppController(QObject):
         self._status_again = False
         self._action_jobs: dict[str, _Job] = {}
         self._resync_confdir = ""
+        self._resync_full_check = False
         self._cancel_resync_confdir = ""
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(STATUS_INTERVAL_MS)
@@ -757,6 +758,12 @@ class AppController(QObject):
 
     resyncAccountName = Property(str, _get_resync_name, notify=resyncChanged)
     """The name of the account that waits for the confirmation of "Restart with resync", or empty."""
+
+    def _get_resync_full_check(self) -> bool:
+        return self._resync_full_check
+
+    resyncFullCheck = Property(bool, _get_resync_full_check, notify=resyncChanged)
+    """The confirmation comes from "Check now" in the card "Full check" (feature 0022)."""
 
     def _get_cancel_resync_name(self) -> str:
         account = self._find_account(self._cancel_resync_confdir) if self._cancel_resync_confdir else None
@@ -995,7 +1002,7 @@ class AppController(QObject):
         else:
             finished = log_.full_scans()
             running = log_.running_full_scan()
-            if self._model.status(str(account.confdir)).state.key != RUNNING:
+            if self._model.status(str(account.confdir)).state.key not in (RUNNING, RESYNCING):
                 running = None
             detail = fullscan_mod.status_text(setting, finished, running, datetime.now())
             hint = fullscan_mod.hint_text(setting, finished) if running is None else ""
@@ -1333,6 +1340,7 @@ class AppController(QObject):
         action = self._model.status(confdir).state.action
         if action == "resync":
             self._resync_confdir = confdir
+            self._resync_full_check = False
             self.resyncChanged.emit()
         elif action:
             self._start_action(account, action)
@@ -1343,6 +1351,7 @@ class AppController(QObject):
         if not confdir:
             return
         self._resync_confdir = ""
+        self._resync_full_check = False
         self.resyncChanged.emit()
         account = self._find_account(confdir)
         if account is not None and account.service and not self._model.is_busy(confdir):
@@ -1352,6 +1361,7 @@ class AppController(QObject):
     def cancelResync(self) -> None:
         if self._resync_confdir:
             self._resync_confdir = ""
+            self._resync_full_check = False
             self.resyncChanged.emit()
 
     @Slot(str)
@@ -1496,6 +1506,20 @@ class AppController(QObject):
         self._full_scan_confdir = confdir
         self._full_scan_choice = fullscan_mod.read_setting(account.confdir).choice
         self.fullScanChanged.emit()
+
+    @Slot(str)
+    def requestFullCheck(self, confdir: str) -> None:
+        """The button "Check now …": 1 restart with ``--resync``. It waits for the confirmation of "Restart with resync".
+
+        The client has no command for 1 full scan in a running service. A resync gets all items from OneDrive
+        and compares them with the computer. It uses the drop-in, the progress and "Stop resync" of features 0004–0010.
+        """
+        account = self._find_account(confdir)
+        if self._resync_confdir or self._full_scan_confdir or not self._full_scan_editable(account):
+            return
+        self._resync_confdir = confdir
+        self._resync_full_check = True
+        self.resyncChanged.emit()
 
     @Slot(str)
     def chooseFullScan(self, key: str) -> None:

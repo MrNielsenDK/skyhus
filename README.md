@@ -135,6 +135,8 @@ The card "Full check" shows the setting, and from the journal the full check tha
 
 "Change …" opens a sheet with "Every hour", "Every day", "Every week" and "Off". Skyhus writes `monitor_fullscan_frequency` in the `config` of the account and changes only this line. If the service runs, Skyhus restarts it, because the client reads the config only when it starts. Skyhus does not start a stopped service.
 
+"Check now …" starts 1 full check now. The client has no command for 1 full scan in a running service, thus Skyhus restarts the service 1 time with `--resync`, as "Restart with resync" does. The card "Service" shows the progress, and "Stop resync" stops it.
+
 The normal syncs continue also when the full check is off: they get the changes on OneDrive with the delta API and send the local changes. The full check is a safety net for rare changes that a normal sync does not see. It does not delete files.
 
 ## Remove an account

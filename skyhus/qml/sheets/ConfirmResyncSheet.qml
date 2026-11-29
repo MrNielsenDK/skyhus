@@ -5,6 +5,7 @@ import Skyhus
 import "../components" as UI
 
 // The confirmation before the application restarts a service with --resync.
+// "Check now" in the card "Full check" uses the same confirmation with other texts (feature 0022).
 UI.Sheet {
     id: sheet
     objectName: "confirmResync"
@@ -13,13 +14,17 @@ UI.Sheet {
 
     closePolicy: T.Popup.NoAutoClose
     visible: controller.resyncAccountName !== ""
-    title: "Restart with resync"
+    title: controller.resyncFullCheck ? "Check now" : "Restart with resync"
 
     Text {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        text: "The client compares all of the account \"" + sheet.controller.resyncAccountName
-              + "\" with OneDrive again. This can take a long time for a large account."
+        text: sheet.controller.resyncFullCheck
+              ? "The client gets the list of all items on OneDrive for \"" + sheet.controller.resyncAccountName
+                + "\" and compares it with this computer. This can take a long time for a large account. "
+                + "The card \"Service\" shows the progress, and you can stop it."
+              : "The client compares all of the account \"" + sheet.controller.resyncAccountName
+                + "\" with OneDrive again. This can take a long time for a large account."
         font: Theme.body
         color: Theme.textPrimary
     }
@@ -38,7 +43,7 @@ UI.Sheet {
         },
         UI.PrimaryButton {
             objectName: "confirmResyncButton"
-            text: "Restart with resync"
+            text: sheet.controller.resyncFullCheck ? "Check now" : "Restart with resync"
             onClicked: sheet.controller.confirmResync()
         }
     ]

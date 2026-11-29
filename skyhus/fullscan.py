@@ -125,11 +125,13 @@ def status_text(setting: Setting, finished: list[FullScan], running: FullScan | 
     """The detail line of the row "Full check"."""
     if running is not None:
         started = datetime.fromtimestamp(running.started)
-        return (f"Running now · started {format_when(started, now)} · "
+        kind = "Resync running now" if running.resync else "Running now"
+        return (f"{kind} · started {format_when(started, now)} · "
                 f"{format_duration(now.timestamp() - running.started)}")
     if finished:
         last = finished[-1]
-        parts = [f"Last check: {format_when(datetime.fromtimestamp(last.finished), now)}",
+        kind = "Last check (resync)" if last.resync else "Last check"
+        parts = [f"{kind}: {format_when(datetime.fromtimestamp(last.finished), now)}",
                  f"took {format_duration(last.duration)}"]
         if last.items is not None:
             parts.append(f"{last.items:,} items")

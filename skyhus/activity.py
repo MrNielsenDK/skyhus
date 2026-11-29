@@ -36,6 +36,8 @@ SYNC_ENDED = "sync_ended"
 """A sync that completed with failed items. Only the full scans use it (feature 0022)."""
 FULL_SCAN_STARTED = "full_scan_started"
 ITEMS = "items"
+RESYNC = "resync"
+"""``Event.message`` of a ``FULL_SCAN_STARTED`` event from a resync."""
 """The number of online items in a sync, in ``Event.count`` (feature 0022)."""
 FILE_KINDS = frozenset({DOWNLOADED, UPLOADED, DELETED_ONLINE, DELETED_LOCAL, FAILED})
 
@@ -58,6 +60,8 @@ _HTTP = ((re.compile(r"HTTP 429 Response Code"), HTTP_429),
 _SYNC_COMPLETE = "Sync with Microsoft OneDrive is complete"
 _SYNC_COMPLETE_WITH_FAILURES = "Sync with Microsoft OneDrive has completed, however there are items that failed to sync"
 _FULL_SCAN = "Performing a full scan of online data to ensure consistent local state"
+_RESYNC = "Deleting the saved application sync status"
+"""The first line of a client that starts with ``--resync``. A resync also gets all items from OneDrive."""
 _ITEMS = re.compile(r"^Processing (\d+) applicable JSON items received from Microsoft OneDrive")
 _NETWORK_ERRORS = ("Could not resolve hostname", "Couldn't resolve host", "Couldn't connect to server",
                    "Timeout was reached")
@@ -94,6 +98,8 @@ class FullScan:
     items: int | None = None
     """The number from ``Processing <N> applicable JSON items``, if the client wrote it."""
     pid: str = ""
+    resync: bool = False
+    """The client started with ``--resync``. The full check of "Check now" is a resync."""
 
     @property
     def duration(self) -> float | None:
@@ -181,6 +187,8 @@ def parse(entries: list[Entry]) -> list[Event]:
                 events.append(Event(SYNC_ENDED, when, pid=entry.pid))
             elif text.startswith(_FULL_SCAN):
                 events.append(Event(FULL_SCAN_STARTED, when, pid=entry.pid))
+            elif text.startswith(_RESYNC):
+                events.append(Event(FULL_SCAN_STARTED, when, pid=entry.pid, message=RESYNC))
             else:
                 match = _ITEMS.match(text)
                 if match:
@@ -267,7 +275,7 @@ class Activity:
             if open_scan is not None and event.pid != open_scan.pid:
                 open_scan = None
             if event.kind == FULL_SCAN_STARTED:
-                open_scan = FullScan(event.when, pid=event.pid)
+                open_scan = FullScan(event.when, pid=event.pid, resync=event.message == RESYNC)
             elif open_scan is None:
                 continue
             elif event.kind == ITEMS:

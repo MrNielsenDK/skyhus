@@ -7,6 +7,7 @@ The project follows [Keep a Changelog](https://keepachangelog.com/) and [SemVer]
 ### Added
 - The account page has the card "Full check". It shows how often the client checks all items on OneDrive, and from the journal the full check that runs now or the last one, with the duration and the number of items. When the last full check took 2 minutes or more, the card suggests a daily check. See `docs/features/0022-full-check-frequency.md`.
 - The sheet "Full check" sets "Every hour", "Every day", "Every week" or "Off". Skyhus writes `monitor_fullscan_frequency` in the `config` of the account and restarts the service if it runs. See `docs/features/0022-full-check-frequency.md`.
+- "Check now …" in the card "Full check" restarts the service 1 time with `--resync` after a confirmation. The card shows a resync as a full check. See `docs/features/0022-full-check-frequency.md`.
 
 ## [0.14.1] - 2026-10-26
 

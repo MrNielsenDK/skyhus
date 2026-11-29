@@ -161,6 +161,17 @@ Item {
                     }
                 }
                 UI.Row {
+                    text: "Check now"
+                    detail: "Restart the service 1 time with --resync. The client compares all items on OneDrive with this computer."
+
+                    UI.SecondaryButton {
+                        objectName: "fullCheckNowButton"
+                        text: "Check now …"
+                        enabled: page.controller.fullScan.editable === true
+                        onClicked: page.controller.requestFullCheck(page.confdir)
+                    }
+                }
+                UI.Row {
                     objectName: "fullScanHint"
                     visible: (page.controller.fullScan.hint || "") !== ""
                     text: "Check less often"

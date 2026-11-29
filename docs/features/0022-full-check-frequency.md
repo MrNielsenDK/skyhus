@@ -29,6 +29,7 @@ These are the journal lines of a full scan (the strings are in `/usr/bin/onedriv
 | `Processing <N> applicable JSON items received from Microsoft OneDrive` | The number of online items. The line also comes in normal syncs. |
 | `Sync with Microsoft OneDrive is complete` | The full scan ends (the same PID). |
 | `Sync with Microsoft OneDrive has completed, however there are items that failed to sync` | The full scan ends with failed items (the same PID). |
+| `Deleting the saved application sync status ...` | A resync starts. A resync also gets all items, thus it is also a full check. |
 
 ## What the full scan does and does not do
 
@@ -44,11 +45,18 @@ The full scan is a safety net for rare problems: `/delta` does not give an item,
 The account page has the new card "Full check" between "Service" and "Activity". The UI calls the full scan a "full check".
 
 **The row "Full check".** The value shows the setting: "Every hour", "Every day", "Every week", "Off", or for another value, for example, "Every 2 h". The detail line shows the status from the journal (the card "Activity" reads it, feature 0019):
-- During a full scan: "Running now · started today at 19:21 · 14 min". A scan is running when its start has no end line from the same PID, no line from a different PID of the client comes after it, and the state of the service is "Running".
-- After a full scan: "Last check: today at 19:35 · took 14 min · 80,195 items". When there were more full scans in the 24 hours, the text adds "· 17 in 24 h".
+- During a full scan: "Running now · started today at 19:21 · 14 min". A scan is running when its start has no end line from the same PID, no line from a different PID of the client comes after it, and the state of the service is "Running" or "Resyncing". During a resync, the text starts with "Resync running now".
+- After a full scan: "Last check: today at 19:35 · took 14 min · 80,195 items". When there were more full scans in the 24 hours, the text adds "· 17 in 24 h". After a resync, the text starts with "Last check (resync)".
 - No full scan in the 24 hours: "No full check in the last 24 hours". When the setting is "Off": "Normal syncs continue every 5 min".
 
 The button "Change …" opens the sheet "Full check".
+
+**The row "Check now".** The button "Check now …" starts 1 full check now. The client has no command or signal for 1 full scan in a running service, and a restart does not do a full scan. Thus "Check now" restarts the service 1 time with `--resync --resync-auth`, with the drop-in of feature 0004. A resync gets all items from OneDrive and compares them with the computer, as the full scan does.
+- The button opens the confirmation of "Restart with resync" with the title "Check now" and a text about the full check. Nothing happens before "Check now" in the sheet.
+- After the confirmation, the action is the same as "Restart with resync": the card "Service" shows the progress (feature 0009), and "Stop resync" stops it (feature 0010). After the resync, the service runs as before, without the drop-in.
+- The button has the same conditions as "Change …". It also starts a stopped service.
+
+A second solution was not chosen: a temporary drop-in with `--monitor-fullscan-frequency 1`. It needs 2 restarts, and if Skyhus closes before the second restart, the client does a full scan in each sync.
 
 **The hint.** When the last full scan took 2 min or more, and the setting is more frequent than 1 time each day, the card shows a second row: "The last full check took 14 min. A daily check uses less power."
 
@@ -72,7 +80,6 @@ The button "Change …" and "Save" are disabled while the service is busy, durin
 
 ## Scope
 
-- No "Run full check now" button. The client has no command for 1 full scan in a running service. "Restart with resync" (feature 0004) exists for the state "Needs resync".
 - No reminder when the full check is off for 30 days. The card "Activity" keeps only 24 hours.
 - Skyhus does not read `--monitor-fullscan-frequency` or `--monitor-interval` in `ExecStart`. Skyhus does not write these options.
 - No change to `monitor_interval`.
@@ -83,8 +90,8 @@ The button "Change …" and "Save" are disabled while the service is busy, durin
 1. `skyhus/config.py` — a general `write_config_value(confdir, key, value, default)`. `write_sync_root_files()` uses it.
 2. `skyhus/fullscan.py` (new, no Qt) — the choices, `read_setting()`, `frequency_for()`, `setting_label()`, `write_frequency()`, `status_text()` and `hint_text()`.
 3. `skyhus/activity.py` — `Event.pid`, `Event.count`, the kinds `FULL_SCAN_STARTED`, `ITEMS` and `SYNC_ENDED`. `SYNCED` gets the PID. `Activity.full_scans()` gives the full scans with start, end and the number of items, and `Activity.running_full_scan()`.
-4. `skyhus/viewmodels.py` — the properties `fullScan` (for the card) and `fullScanSheet` (for the sheet), and the slots `openFullScan`, `chooseFullScan`, `saveFullScan` and `closeFullScan`.
-5. `skyhus/qml/AccountPage.qml` — the card "Full check". `skyhus/qml/sheets/FullScanSheet.qml` (new), in `Main.qml`.
+4. `skyhus/viewmodels.py` — the properties `fullScan` (for the card), `fullScanSheet` (for the sheet) and `resyncFullCheck`, and the slots `openFullScan`, `chooseFullScan`, `saveFullScan`, `closeFullScan` and `requestFullCheck`.
+5. `skyhus/qml/AccountPage.qml` — the card "Full check" with the rows "Full check", "Check now" and the hint. `skyhus/qml/sheets/FullScanSheet.qml` (new), in `Main.qml`. `ConfirmResyncSheet.qml` shows the texts of "Check now" when `resyncFullCheck` is true.
 6. `README.md`, `CHANGELOG.md` (`[0.15.0]`, `### Added`), `version` 0.15.0.
 
 ## Tests
@@ -95,7 +102,9 @@ The button "Change …" and "Save" are disabled while the service is busy, durin
 - `Activity.full_scans()` with a scan that starts in 1 read and ends in the next read.
 - `status_text` and `hint_text` for running, finished, none, "Off", and a short scan (no hint).
 - Controller: "Save" with "Every day" writes 288 and restarts a running service. A stopped service is not started. The button is disabled during "Resyncing". The sheet shows the current choice.
-- QML: the card and the sheet load without warnings.
+- `activity.parse`: the line `Deleting the saved application sync status` starts a full check with `resync`.
+- "Check now": waits for the confirmation, then restarts with the resync drop-in and removes it. "Cancel" changes nothing. No request while the service is busy. The card shows "Resync running now".
+- QML: the card, the sheet and the confirmation of "Check now" load without warnings.
 
 ## Verification
 
@@ -108,5 +117,4 @@ Manual in safe mode, on the user's machine: the account "privat" shows "Off" and
 
 ## Open questions
 
-1. Must Skyhus have a "Run full check now" button? The client must then restart with `--resync`, and that does more than a full scan.
-2. Must Skyhus remind the user when the full check is off and no full check ran in 30 days? This needs a record of the last full check outside the journal window of 24 hours.
+1. Must Skyhus remind the user when the full check is off and no full check ran in 30 days? This needs a record of the last full check outside the journal window of 24 hours.
